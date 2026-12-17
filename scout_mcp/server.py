@@ -505,8 +505,18 @@ async def get_alerts(
     - Polling: pass `since` to get alerts that opened or closed at or after that
       time. Every response has an `as_of` timestamp; pass it as `since` on the next
       call to get only what changed. When paging a poll, keep the first page's
-      `as_of`.
-    `from_` and `since` can be at most 30 days ago.
+      `as_of`, and leave `state` as "all": with a state filter, an alert that
+      changes state mid-paging can be skipped.
+    The API currently allows `from_` and `since` up to 30 days ago.
+
+    Each alert comes back in its current state, not as an event. Treat results as
+    snapshots and update by `id`: an alert can appear in more than one poll, and
+    one that opens and closes between two polls appears once, already closed
+    (`started_at` and `closed_at` still give its times).
+
+    To list every alert open right now, however long ago it opened, pass
+    `state="open"` with a `from_`/`to` window ending now (e.g. the last minute).
+    This also works as a periodic full resync for a poller.
 
     Results are paginated with `limit` (1-100, default 100) and `offset` (default
     0). The response has `count` (alerts in this page), `total_count` and

@@ -1133,35 +1133,22 @@ class TestAlerts:
             await client.get_alerts(duration=duration, since=since)
 
     @pytest.mark.asyncio
-    async def test_get_alerts_from_after_to(self, client):
-        duration = make_duration("2026-12-11T00:00:00Z", "2026-12-10T00:00:00Z")
-        with pytest.raises(ValueError, match="from must be before to"):
-            await client.get_alerts(duration=duration)
-
-    @pytest.mark.asyncio
-    async def test_get_alerts_allows_window_over_two_weeks(self, client):
-        """Unlike metrics, alert windows are limited only by the 30-day lookback."""
-        duration = make_duration("2026-11-20T00:00:00Z", "2026-12-17T00:00:00Z")
-        with patch.object(client, "_make_request", return_value={"results": {}}):
-            assert await client.get_alerts(duration=duration) == {}
-
-    @pytest.mark.asyncio
-    async def test_get_alerts_from_too_old(self, client):
-        duration = make_duration("2026-11-17T00:00:00Z", "2026-11-18T00:00:00Z")
-        with pytest.raises(ValueError, match="from cannot be older than 30 days"):
-            await client.get_alerts(duration=duration)
-
-    @pytest.mark.asyncio
-    async def test_get_alerts_since_too_old(self, client):
-        since = datetime(2026, 11, 17, 0, 0, tzinfo=timezone.utc)
-        with pytest.raises(ValueError, match="since cannot be older than 30 days"):
-            await client.get_alerts(since=since)
-
-    @pytest.mark.asyncio
-    async def test_get_alerts_invalid_state(self, client):
-        since = datetime(2026, 12, 17, 17, 0, tzinfo=timezone.utc)
-        with pytest.raises(ValueError, match="Invalid state"):
-            await client.get_alerts(since=since, state="bogus")
+    async def test_get_alerts_leaves_limits_to_the_api(self, client):
+        """Lookback, window order and state are the API's to enforce."""
+        duration = make_duration("2026-12-11T00:00:00Z", "2026-01-01T00:00:00Z")
+        with patch.object(
+            client, "_make_request", return_value={"results": {}}
+        ) as mock_request:
+            assert await client.get_alerts(duration=duration, state="bogus") == {}
+            mock_request.assert_called_once_with(
+                "GET",
+                "alerts",
+                params={
+                    "from": "2026-12-11T00:00:00Z",
+                    "to": "2026-01-01T00:00:00Z",
+                    "state": "bogus",
+                },
+            )
 
     @pytest.mark.asyncio
     async def test_get_alert(self, client):

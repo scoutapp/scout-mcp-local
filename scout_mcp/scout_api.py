@@ -51,8 +51,6 @@ VALID_ANOMALY_METRICS = {
     "job_call_time",
     "job_throughput",
 }
-VALID_ALERT_STATES = {"open", "closed", "all"}
-ALERTS_MAX_LOOKBACK = timedelta(days=30)
 
 
 class ScoutAPMError(Exception):
@@ -508,27 +506,20 @@ class ScoutAPMAsync(ScoutAPMBase):
         window) or ``since`` (alerts that opened or closed at or after it).
         Returns the full result: ``alerts`` plus ``count``, ``total_count``,
         ``has_more`` and ``as_of``.
+
+        Only the shape of the request is checked here. Limits such as the
+        lookback and valid states are left to the API, whose error message is
+        passed through, so they can change without a client release.
         """
-        oldest = datetime.now(tz=timezone.utc) - ALERTS_MAX_LOOKBACK
         params: Dict[str, Any] = {}
         if duration is not None and since is not None:
             raise ValueError("Provide either a from/to window or since, not both")
         elif duration is not None:
-            if duration.start >= duration.end:
-                raise ValueError("from must be before to")
-            if duration.start < oldest:
-                raise ValueError("from cannot be older than 30 days")
             params.update(self._get_duration_params(duration))
         elif since is not None:
-            if since < oldest:
-                raise ValueError("since cannot be older than 30 days")
             params["since"] = _format_time(since)
         else:
             raise ValueError("Provide either a from/to window or since")
-        if state is not None and state not in VALID_ALERT_STATES:
-            raise ValueError(
-                "Invalid state. Must be one of: " + ", ".join(VALID_ALERT_STATES)
-            )
 
         if state:
             params["state"] = state
