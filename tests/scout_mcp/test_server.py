@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -314,6 +315,152 @@ class TestGetAppAnomalyEvent:
         ):
             result = await server.get_app_anomaly_event(1, 42)
             assert result["error"] == "API error"
+
+
+class TestGetAlerts:
+    @pytest.mark.asyncio
+    async def test_get_alerts_window(self):
+        mock_result = {
+            "alerts": [{"id": 123, "app_name": "my-app", "open": False}],
+            "count": 1,
+            "total_count": 1,
+            "has_more": False,
+            "as_of": "2026-12-17T18:00:00Z",
+        }
+        with patch.object(
+            scout_api.ScoutAPMAsync,
+            "get_alerts",
+            new_callable=AsyncMock,
+            return_value=mock_result,
+        ) as mock_method:
+            result = await server.get_alerts(
+                from_="2026-12-10T00:00:00Z", to="2026-12-11T00:00:00Z"
+            )
+
+            assert result == mock_result
+            kwargs = mock_method.call_args.kwargs
+            assert isinstance(kwargs["duration"], scout_api.Duration)
+            assert kwargs["since"] is None
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_since(self):
+        with patch.object(
+            scout_api.ScoutAPMAsync,
+            "get_alerts",
+            new_callable=AsyncMock,
+            return_value={"alerts": []},
+        ) as mock_method:
+            await server.get_alerts(since="2026-12-17T17:00:00Z")
+
+            kwargs = mock_method.call_args.kwargs
+            assert kwargs["duration"] is None
+            assert kwargs["since"] == datetime(
+                2026, 12, 17, 17, 0, tzinfo=timezone.utc
+            )
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_with_filters(self):
+        with patch.object(
+            scout_api.ScoutAPMAsync,
+            "get_alerts",
+            new_callable=AsyncMock,
+            return_value={"alerts": []},
+        ) as mock_method:
+            await server.get_alerts(
+                since="2026-12-17T17:00:00Z",
+                state="open",
+                app_id=42,
+                limit=10,
+                offset=20,
+            )
+
+            kwargs = mock_method.call_args.kwargs
+            assert kwargs["state"] == "open"
+            assert kwargs["app_id"] == 42
+            assert kwargs["limit"] == 10
+            assert kwargs["offset"] == 20
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_empty_strings_are_omitted(self):
+        """An empty since alongside a window is treated as not given."""
+        with patch.object(
+            scout_api.ScoutAPMAsync,
+            "get_alerts",
+            new_callable=AsyncMock,
+            return_value={"alerts": []},
+        ) as mock_method:
+            result = await server.get_alerts(
+                from_="2026-12-10T00:00:00Z", to="2026-12-11T00:00:00Z", since=""
+            )
+
+            assert "error" not in result
+            assert mock_method.call_args.kwargs["since"] is None
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_rejects_both_time_modes(self):
+        result = await server.get_alerts(
+            from_="2026-12-10T00:00:00Z",
+            to="2026-12-11T00:00:00Z",
+            since="2026-12-17T17:00:00Z",
+        )
+        assert "not both" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_requires_a_time_mode(self):
+        result = await server.get_alerts()
+        assert "Provide either" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_from_without_to(self):
+        result = await server.get_alerts(from_="2026-12-10T00:00:00Z")
+        assert result["error"] == "from_ and to must be provided together"
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_invalid_time(self):
+        result = await server.get_alerts(since="yesterday")
+        assert "error" in result
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_api_error(self):
+        with patch.object(
+            scout_api.ScoutAPMAsync,
+            "get_alerts",
+            new_callable=AsyncMock,
+            side_effect=scout_api.ScoutAPMAPIError("API error"),
+        ):
+            result = await server.get_alerts(since="2026-12-17T17:00:00Z")
+            assert result["error"] == "API error"
+
+
+class TestGetAlert:
+    @pytest.mark.asyncio
+    async def test_get_alert_success(self):
+        mock_alert = {
+            "id": 123,
+            "app_name": "my-app",
+            "alert_condition": {"id": 7, "metric": "response_time_95th"},
+            "events": [{"kind": "open", "how_closed": None}],
+        }
+        with patch.object(
+            scout_api.ScoutAPMAsync,
+            "get_alert",
+            new_callable=AsyncMock,
+            return_value=mock_alert,
+        ) as mock_method:
+            result = await server.get_alert(123)
+            assert result == mock_alert
+            mock_method.assert_called_once_with(123)
+
+    @pytest.mark.asyncio
+    async def test_get_alert_error(self):
+        with patch.object(
+            scout_api.ScoutAPMAsync,
+            "get_alert",
+            new_callable=AsyncMock,
+            side_effect=scout_api.ScoutAPMAPIError("Record Not Found", 404),
+        ):
+            result = await server.get_alert(999)
+            assert result["error"] == "Record Not Found"
 
 
 class TestGetUsageTool:

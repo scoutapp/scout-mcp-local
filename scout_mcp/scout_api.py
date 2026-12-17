@@ -51,6 +51,8 @@ VALID_ANOMALY_METRICS = {
     "job_call_time",
     "job_throughput",
 }
+VALID_ALERT_STATES = {"open", "closed", "all"}
+ALERTS_MAX_LOOKBACK = timedelta(days=30)
 
 
 class ScoutAPMError(Exception):
@@ -490,6 +492,60 @@ class ScoutAPMAsync(ScoutAPMBase):
             f"apps/{app_id}/anomaly_events/{anomaly_event_id}",
         )
         return response.get("results", {}).get("anomaly_event", {})
+
+    async def get_alerts(
+        self,
+        duration: Optional[Duration] = None,
+        since: Optional[datetime] = None,
+        state: Optional[str] = None,
+        app_id: Optional[int] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Get threshold alerts across every app in the org.
+
+        Pass exactly one of ``duration`` (alerts open at any point in the
+        window) or ``since`` (alerts that opened or closed at or after it).
+        Returns the full result: ``alerts`` plus ``count``, ``total_count``,
+        ``has_more`` and ``as_of``.
+        """
+        oldest = datetime.now(tz=timezone.utc) - ALERTS_MAX_LOOKBACK
+        params: Dict[str, Any] = {}
+        if duration is not None and since is not None:
+            raise ValueError("Provide either a from/to window or since, not both")
+        elif duration is not None:
+            if duration.start >= duration.end:
+                raise ValueError("from must be before to")
+            if duration.start < oldest:
+                raise ValueError("from cannot be older than 30 days")
+            params.update(self._get_duration_params(duration))
+        elif since is not None:
+            if since < oldest:
+                raise ValueError("since cannot be older than 30 days")
+            params["since"] = _format_time(since)
+        else:
+            raise ValueError("Provide either a from/to window or since")
+        if state is not None and state not in VALID_ALERT_STATES:
+            raise ValueError(
+                "Invalid state. Must be one of: " + ", ".join(VALID_ALERT_STATES)
+            )
+
+        if state:
+            params["state"] = state
+        if app_id is not None:
+            params["app_id"] = app_id
+        if limit is not None:
+            params["limit"] = limit
+        if offset is not None:
+            params["offset"] = offset
+
+        response = await self._make_request("GET", "alerts", params=params)
+        return response.get("results", {})
+
+    async def get_alert(self, alert_id: int) -> Dict[str, Any]:
+        """Get a single alert with its alert condition and open/close events."""
+        response = await self._make_request("GET", f"alerts/{alert_id}")
+        return response.get("results", {}).get("alert", {})
 
     def _get_duration_params(self, duration: Duration) -> Dict[str, str]:
         """Get duration parameters for API requests."""
