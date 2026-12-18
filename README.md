@@ -181,6 +181,8 @@ The Scout MCP provides the following tools for accessing Scout APM data:
 - **`get_app_trace`** - Get an individual trace with all spans and detailed execution information
 - **`get_app_error_groups`** - Get recent error groups for an app, optionally filtered by endpoint
 - **`get_app_insights`** - Get performance insights including N+1 queries, memory bloat, and slow queries
+- **`get_alerts`** - List threshold alerts across all apps in your organization, for a time window or polling for changes
+- **`get_alert`** - Get a single alert with its alert condition and open/close history
 
 ### Resources
 

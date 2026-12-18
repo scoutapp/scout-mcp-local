@@ -481,6 +481,94 @@ async def get_app_anomaly_event(
         return {"error": str(e)}
 
 
+@mcp.tool(name="get_alerts")
+async def get_alerts(
+    from_: str | None = None,
+    to: str | None = None,
+    since: str | None = None,
+    state: str | None = None,
+    app_id: int | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
+) -> dict[str, Any]:
+    """
+    List threshold alerts across every app in the organization for this API key.
+
+    A threshold alert fires when an app breaches one of its alert conditions (e.g.
+    an endpoint's 95th percentile response time >= 500ms for 5 minutes). Each alert
+    has its app, open/closed state, started/continued/closed times, a description
+    of the metric and threshold, and a link to the alert in Scout.
+
+    Use exactly one time mode:
+    - Window: pass `from_` and `to` to get alerts that were open at any point in
+      that window, including ones that started before it or were still open after.
+    - Polling: pass `since` to get alerts that opened or closed at or after that
+      time. Every response has an `as_of` timestamp; pass it as `since` on the next
+      call to get only what changed. When paging a poll, keep the first page's
+      `as_of`, and leave `state` as "all": with a state filter, an alert that
+      changes state mid-paging can be skipped.
+    The API currently allows `from_` and `since` up to 30 days ago.
+
+    Each alert comes back in its current state, not as an event. Treat results as
+    snapshots and update by `id`: an alert can appear in more than one poll, and
+    one that opens and closes between two polls appears once, already closed
+    (`started_at` and `closed_at` still give its times).
+
+    To list every alert open right now, however long ago it opened, pass
+    `state="open"` with a `from_`/`to` window ending now (e.g. the last minute).
+    This also works as a periodic full resync for a poller.
+
+    Results are paginated with `limit` (1-100, default 100) and `offset` (default
+    0). The response has `count` (alerts in this page), `total_count` and
+    `has_more`; while `has_more` is true, call again with `offset` + `count`.
+
+    Use get_alert for an alert's condition settings and open/close history.
+
+    Args:
+        from_: Window start, ISO 8601. Requires `to`; don't combine with `since`.
+        to: Window end, ISO 8601. Requires `from_`; don't combine with `since`.
+        since: ISO 8601. Alerts that opened or closed at or after this time.
+        state: "open", "closed", or "all" (default).
+        app_id: Only return alerts for this app.
+        limit: Page size, 1-100 (default 100).
+        offset: Number of alerts to skip (default 0).
+    """
+    from_, to, since = from_ or None, to or None, since or None
+    try:
+        if (from_ is None) != (to is None):
+            raise ValueError("from_ and to must be provided together")
+        duration = scout_api.make_duration(from_, to) if from_ and to else None
+        since_time = scout_api._parse_time(since) if since else None
+        async with api_client as scout_client:
+            return await scout_client.get_alerts(
+                duration=duration,
+                since=since_time,
+                state=state,
+                app_id=app_id,
+                limit=limit,
+                offset=offset,
+            )
+    except (scout_api.ScoutAPMError, ValueError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(name="get_alert")
+async def get_alert(alert_id: int) -> dict[str, Any]:
+    """
+    Get a single threshold alert by ID (from get_alerts), with its alert condition
+    (metric, operator, threshold, duration, endpoint, enabled) and its open/close
+    event history.
+
+    Args:
+        alert_id: The ID of the alert.
+    """
+    try:
+        async with api_client as scout_client:
+            return await scout_client.get_alert(alert_id)
+    except scout_api.ScoutAPMError as e:
+        return {"error": str(e)}
+
+
 @mcp.tool(name="get_usage")
 async def get_usage() -> str:
     """

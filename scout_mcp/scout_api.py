@@ -491,6 +491,53 @@ class ScoutAPMAsync(ScoutAPMBase):
         )
         return response.get("results", {}).get("anomaly_event", {})
 
+    async def get_alerts(
+        self,
+        duration: Optional[Duration] = None,
+        since: Optional[datetime] = None,
+        state: Optional[str] = None,
+        app_id: Optional[int] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Get threshold alerts across every app in the org.
+
+        Pass exactly one of ``duration`` (alerts open at any point in the
+        window) or ``since`` (alerts that opened or closed at or after it).
+        Returns the full result: ``alerts`` plus ``count``, ``total_count``,
+        ``has_more`` and ``as_of``.
+
+        Only the shape of the request is checked here. Limits such as the
+        lookback and valid states are left to the API, whose error message is
+        passed through, so they can change without a client release.
+        """
+        params: Dict[str, Any] = {}
+        if duration is not None and since is not None:
+            raise ValueError("Provide either a from/to window or since, not both")
+        if duration is not None:
+            params.update(self._get_duration_params(duration))
+        elif since is not None:
+            params["since"] = _format_time(since)
+        else:
+            raise ValueError("Provide either a from/to window or since")
+
+        if state:
+            params["state"] = state
+        if app_id is not None:
+            params["app_id"] = app_id
+        if limit is not None:
+            params["limit"] = limit
+        if offset is not None:
+            params["offset"] = offset
+
+        response = await self._make_request("GET", "alerts", params=params)
+        return response.get("results", {})
+
+    async def get_alert(self, alert_id: int) -> Dict[str, Any]:
+        """Get a single alert with its alert condition and open/close events."""
+        response = await self._make_request("GET", f"alerts/{alert_id}")
+        return response.get("results", {}).get("alert", {})
+
     def _get_duration_params(self, duration: Duration) -> Dict[str, str]:
         """Get duration parameters for API requests."""
         return {

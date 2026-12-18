@@ -1016,6 +1016,180 @@ class TestAnomalyEvents:
             assert event == {}
 
 
+ALERT = {
+    "id": 123,
+    "org_id": 1,
+    "app_id": 42,
+    "app_name": "my-app",
+    "org_name": "Example Org",
+    "alert_condition_id": 7,
+    "url": "https://scoutapm.com/apps/42?alert_id=123",
+    "kind": "closable",
+    "open": False,
+    "started_at": "2026-12-10T14:00:00Z",
+    "continued_at": "2026-12-10T14:09:00Z",
+    "closed_at": "2026-12-10T14:10:00Z",
+    "description": "UsersController#index response_time_95th >= 500ms",
+    "metric": "UsersController#index response_time_95th",
+    "threshold": ">= 500ms",
+}
+
+
+class TestAlerts:
+    """Test alerts methods."""
+
+    @pytest.fixture
+    def client(self):
+        return ScoutAPMAsync("test_key")
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_window(self, client):
+        """A from/to window is sent as from and to, and the full result returned."""
+        mock_response = {
+            "results": {
+                "alerts": [ALERT],
+                "count": 1,
+                "total_count": 1,
+                "has_more": False,
+                "as_of": "2026-12-17T18:00:00Z",
+            }
+        }
+        duration = make_duration("2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z")
+
+        with patch.object(
+            client, "_make_request", return_value=mock_response
+        ) as mock_request:
+            result = await client.get_alerts(duration=duration)
+
+            mock_request.assert_called_once_with(
+                "GET",
+                "alerts",
+                params={
+                    "from": "2026-12-10T00:00:00Z",
+                    "to": "2026-12-11T00:00:00Z",
+                },
+            )
+            assert result == mock_response["results"]
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_since(self, client):
+        """since is sent on its own, without from/to."""
+        mock_response = {"results": {"alerts": [], "as_of": "2026-12-17T18:00:00Z"}}
+        since = datetime(2026, 12, 17, 17, 0, tzinfo=timezone.utc)
+
+        with patch.object(
+            client, "_make_request", return_value=mock_response
+        ) as mock_request:
+            result = await client.get_alerts(since=since)
+
+            mock_request.assert_called_once_with(
+                "GET", "alerts", params={"since": "2026-12-17T17:00:00Z"}
+            )
+            assert result["as_of"] == "2026-12-17T18:00:00Z"
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_with_filters(self, client):
+        """state, app_id, limit and offset are passed through, including 0."""
+        since = datetime(2026, 12, 17, 17, 0, tzinfo=timezone.utc)
+
+        with patch.object(
+            client, "_make_request", return_value={"results": {}}
+        ) as mock_request:
+            await client.get_alerts(
+                since=since, state="open", app_id=42, limit=50, offset=0
+            )
+
+            mock_request.assert_called_once_with(
+                "GET",
+                "alerts",
+                params={
+                    "since": "2026-12-17T17:00:00Z",
+                    "state": "open",
+                    "app_id": 42,
+                    "limit": 50,
+                    "offset": 0,
+                },
+            )
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_requires_a_time_mode(self, client):
+        with pytest.raises(ValueError, match="Provide either"):
+            await client.get_alerts()
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_rejects_both_time_modes(self, client):
+        duration = make_duration("2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z")
+        since = datetime(2026, 12, 17, 17, 0, tzinfo=timezone.utc)
+        with pytest.raises(ValueError, match="not both"):
+            await client.get_alerts(duration=duration, since=since)
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_leaves_limits_to_the_api(self, client):
+        """Lookback, window order and state are the API's to enforce."""
+        duration = make_duration("2026-12-11T00:00:00Z", "2026-01-01T00:00:00Z")
+        with patch.object(
+            client, "_make_request", return_value={"results": {}}
+        ) as mock_request:
+            assert await client.get_alerts(duration=duration, state="bogus") == {}
+            mock_request.assert_called_once_with(
+                "GET",
+                "alerts",
+                params={
+                    "from": "2026-12-11T00:00:00Z",
+                    "to": "2026-01-01T00:00:00Z",
+                    "state": "bogus",
+                },
+            )
+
+    @pytest.mark.asyncio
+    async def test_get_alert(self, client):
+        """Test get_alert method."""
+        mock_response = {
+            "results": {
+                "alert": {
+                    **ALERT,
+                    "alert_condition": {
+                        "id": 7,
+                        "kind": "endpoint",
+                        "metric": "response_time_95th",
+                        "operator": ">=",
+                        "threshold": 500,
+                        "duration_minutes": 5,
+                        "endpoint": "UsersController#index",
+                        "enabled": True,
+                    },
+                    "events": [
+                        {
+                            "kind": "open",
+                            "how_closed": None,
+                            "created_at": "2026-12-10T14:05:00Z",
+                        },
+                        {
+                            "kind": "close",
+                            "how_closed": "condition_reverted",
+                            "created_at": "2026-12-10T14:11:00Z",
+                        },
+                    ],
+                }
+            }
+        }
+
+        with patch.object(
+            client, "_make_request", return_value=mock_response
+        ) as mock_request:
+            alert = await client.get_alert(123)
+
+            mock_request.assert_called_once_with("GET", "alerts/123")
+            assert alert["id"] == 123
+            assert alert["alert_condition"]["threshold"] == 500
+            assert [e["kind"] for e in alert["events"]] == ["open", "close"]
+
+    @pytest.mark.asyncio
+    async def test_get_alert_empty_results(self, client):
+        with patch.object(client, "_make_request", return_value={"results": {}}):
+            assert await client.get_alert(123) == {}
+
+
 class TestGetUsage:
     """Test get_usage method."""
 
