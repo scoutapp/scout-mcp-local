@@ -514,7 +514,7 @@ class ScoutAPMAsync(ScoutAPMBase):
         params: Dict[str, Any] = {}
         if duration is not None and since is not None:
             raise ValueError("Provide either a from/to window or since, not both")
-        elif duration is not None:
+        if duration is not None:
             params.update(self._get_duration_params(duration))
         elif since is not None:
             params["since"] = _format_time(since)
