@@ -1042,15 +1042,6 @@ class TestAlerts:
     def client(self):
         return ScoutAPMAsync("test_key")
 
-    @pytest.fixture(autouse=True)
-    def fixed_now(self):
-        with patch("scout_mcp.scout_api.datetime") as mock_datetime:
-            mock_datetime.now.return_value = datetime(
-                2026, 12, 17, 18, 0, tzinfo=timezone.utc
-            )
-            mock_datetime.fromisoformat = datetime.fromisoformat
-            yield
-
     @pytest.mark.asyncio
     async def test_get_alerts_window(self, client):
         """A from/to window is sent as from and to, and the full result returned."""
